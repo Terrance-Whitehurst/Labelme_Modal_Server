@@ -1,0 +1,33 @@
+architecture:
+  pattern: "Single-file Modal app with supervisord-managed services in one container"
+  key_files:
+    - path: modal_labelme_app.py
+      note: "~820 lines. All configs embedded as Python strings. Image build, boot script, serve() function."
+  services:
+    - Xvfb (virtual framebuffer, display :99)
+    - LabelMe (Qt5 GUI on virtual display)
+    - x11vnc (VNC server, port 5900)
+    - websockify + noVNC (browser VNC client, port 6080)
+    - FastAPI (REST API, port 8000)
+    - Nginx (reverse proxy, port 8080 — exposed to Modal)
+  data_flow: "Browser → Modal proxy → nginx:8080 → websockify:6080 → x11vnc:5900 → Xvfb:99 → LabelMe GUI"
+  api_flow: "Browser → nginx:8080/api/ → FastAPI:8000"
+
+decisions:
+  - decision: "noVNC virtual desktop approach"
+    reason: "LabelMe is Qt5 desktop app with no web mode. noVNC bridges GUI to browser."
+    alternative_rejected: "Label Studio (different tool), custom web wrapper (too much work)"
+  - decision: "Single-file architecture"
+    reason: "Mirrors CVAT repo pattern exactly. All configs as Python string constants."
+  - decision: "2 CPU / 4GB RAM"
+    reason: "LabelMe is lighter than CVAT. Sufficient for single-user annotation."
+
+reference_repo:
+  path: "/Users/twhitehurst3/Documents/Studying/Projects/CVAT_Modal_Server-main"
+  pattern: "Same single-file, supervisord, nginx proxy, web_server decorator"
+
+observations:
+  - date: "2026-05-01"
+    note: "Backend Dev handled full implementation autonomously — single delegation was sufficient for this pattern-replication task."
+  - date: "2026-05-01"
+    note: "Desktop-to-web bridging via noVNC is a reusable pattern for any Qt/GTK app on Modal."

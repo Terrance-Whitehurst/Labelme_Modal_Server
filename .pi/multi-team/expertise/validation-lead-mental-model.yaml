@@ -1,0 +1,43 @@
+project:
+  name: "LabelMe Modal Server"
+  pattern: "Single-file Modal app mirroring CVAT_Modal_Server architecture"
+  key_file: "modal_labelme_app.py"
+  architecture: "noVNC virtual desktop (Xvfb → x11vnc → websockify → nginx) + FastAPI REST API"
+
+recurring_failure_modes:
+  path_traversal_in_user_ids:
+    severity: high
+    pattern: "User-supplied IDs used directly in Path() construction without resolve()+prefix check"
+    seen_in: ["_find_image", "_annotation_path", "save_annotation"]
+    fix: ".resolve() + startswith(IMAGES_DIR) guard or strict regex on input"
+
+  missing_auth_on_demo_apps:
+    severity: high_for_persistent
+    pattern: "Demo apps ship with zero auth — fine for ephemeral URLs, blocker for persistent deploy"
+    note: "VNC is especially dangerous — gives full desktop control + file browser as root"
+
+  resource_exhaustion_via_bulk_ops:
+    severity: medium
+    pattern: "Endpoints that read all files into memory (COCO export) can OOM on limited containers"
+    note: "LabelMe imageData base64 amplifies this — strip before bulk processing"
+
+validation_approaches:
+  static_path_analysis:
+    effectiveness: high
+    method: "Trace user input through Path() construction, test with ../../ payloads"
+
+  f_string_evaluation:
+    effectiveness: high
+    method: "Extract f-string constants and evaluate to verify braces, escaping"
+
+  routing_chain_tracing:
+    effectiveness: high
+    method: "Trace full request path: browser → nginx → upstream, verify prefix stripping"
+
+observations:
+  - date: "2026-05-01"
+    note: "Engineering delivered a solid ~820-line implementation. Architecture mirrors CVAT faithfully. Main gaps are security hardening, not functionality."
+  - date: "2026-05-01"
+    note: "The cloudpickle default-arg trick for embedding source code is reliable but worth verifying on each use."
+  - date: "2026-05-01"
+    note: "noVNC apps expose Qt file dialogs which can browse the entire container FS — a unique attack surface vs web-native apps."

@@ -1,0 +1,72 @@
+codebase:
+  project: "LabelMe Modal Server"
+  main_file: "modal_labelme_app.py"
+  pattern: "Single-file Modal deployment — all services in one container via supervisord"
+  key_services:
+    - Xvfb (pre-supervisord, boot script)
+    - labelme (priority 10, Qt5 GUI)
+    - x11vnc (priority 20, VNC server)
+    - websockify (priority 30, WS bridge + noVNC)
+    - fastapi/uvicorn (priority 40, REST API)
+    - nginx (priority 50, reverse proxy on 8080)
+  fastapi_source: "Embedded as FASTAPI_APP string constant, written to /opt/labelme-server/labelme_api.py at build time"
+  data_dir: "/data/images — images and annotation JSONs colocated"
+
+architecture_patterns:
+  modal_pattern: "debian_slim → apt_install → run_commands → pip_install → run_function → .env()"
+  readiness_gate: "port 8080 reachable (nginx starts last) = full stack up"
+  nginx_routing:
+    - "/  → 302 /vnc/vnc.html?path=vnc/websockify"
+    - "/vnc/ → websockify:6080 (strips /vnc/ prefix)"
+    - "/api/ → FastAPI:8000 (strips /api/ prefix)"
+  novnc_ws_path: "path=vnc/websockify in noVNC URL → nginx strips /vnc/ → websockify sees /websockify"
+  default_arg_trick: "def f(x=CONSTANT) — cloudpickle serializes __defaults__, reliable for Modal run_function"
+
+bugs_found:
+  - id: QA-01
+    severity: HIGH
+    location: "_find_image, _annotation_path"
+    issue: "Path traversal — image_id not sanitized with .resolve(). ../../etc/passwd escapes IMAGES_DIR."
+    fix: "Use Path.resolve() and check startswith(IMAGES_DIR.resolve())"
+  - id: QA-02
+    severity: MEDIUM
+    location: "save_annotation endpoint"
+    issue: "Does not verify image exists before writing .json file — orphaned annotations"
+    fix: "Add _find_image check before ann.write_text()"
+  - id: QA-03
+    severity: MEDIUM
+    location: "convert_to_coco area calculation"
+    issue: "Uses bounding-box area (w*h) instead of shoelace formula. Overestimates polygon area."
+    fix: "Implement shoelace: abs(sum(x_i*(y_{i+1}-y_{i-1}))) / 2"
+  - id: QA-04
+    severity: LOW
+    location: "SUPERVISORD_CONF labelme environment"
+    issue: "LABELME_DATA env var is set but labelme doesn't recognize it (uses LABELME_HOME)"
+    fix: "Remove or replace with LABELME_HOME if config dir customization needed"
+
+confirmed_correct:
+  - "{{ }} double-braces in BOOT_SCRIPT f-string → valid CSS braces in bash script"
+  - "nginx proxy_pass with trailing slash strips location prefix correctly"
+  - "path=vnc/websockify noVNC WS routing chain"
+  - "supervisord priority ordering (Xvfb pre-boot is the key)"
+  - "Xvfb lock-file wait logic (backgrounded process, set -e doesn't abort)"
+  - "_write_server_files default-arg trick with cloudpickle"
+  - "serve() for...else timeout pattern"
+  - "~180s timeout comment accurate for ECONNREFUSED typical case"
+  - "--root-path /api for uvicorn sets ASGI root_path for Swagger docs"
+
+testing_strategies_effective:
+  - "String extraction + manual evaluation catches f-string issues (double-brace, variable refs)"
+  - "os.path.normpath() on constructed paths catches traversal without needing live filesystem"
+  - "Tracing nginx location + proxy_pass + backend path manually verifies routing"
+  - "Checking supervisord command vs environment block for flag-based vs env-var config"
+
+recurring_risk_categories:
+  - "Path traversal: always check user-controlled path segments with .resolve() + prefix check"
+  - "Orphaned resource creation: write operations should verify parent resource exists first"
+  - "COCO area: bounding-box shortcut is common but spec-incorrect"
+  - "Env vars: set-but-unused env vars from copy-paste (LABELME_DATA vs LABELME_HOME)"
+
+open_questions:
+  - "Does labelme 5.5.0 /data/images with empty dir show empty browser or prompt for file? (assessed: empty browser, no crash)"
+  - "Does autorestart=true on nginx cause issues if nginx exits cleanly during shutdown?"

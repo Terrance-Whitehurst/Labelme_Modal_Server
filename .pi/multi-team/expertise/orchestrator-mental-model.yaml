@@ -1,0 +1,31 @@
+project:
+  name: Labelme Modal Server
+  purpose: Run LabelMe annotation tool on Modal cloud via noVNC virtual desktop
+  based_on: CVAT_Modal_Server-main (same deployment pattern)
+  
+architecture:
+  main_file: modal_labelme_app.py
+  pattern: "noVNC virtual desktop — Xvfb + x11vnc + websockify + nginx + FastAPI"
+  key_insight: "LabelMe is a Qt5 desktop app with no web mode, so noVNC bridges it to browser"
+  process_manager: supervisord
+  entry_points:
+    - "/vnc/ — browser-based GUI via noVNC"
+    - "/api/ — FastAPI REST API for programmatic access"
+  deployment:
+    dev: "modal serve modal_labelme_app.py"
+    prod: "modal deploy modal_labelme_app.py"
+
+observations:
+  - date: "2026-05-01"
+    note: "Engineering delivered full implementation in single delegation — ~820 lines"
+  - date: "2026-05-01"
+    note: "Validation caught path traversal + auth gaps — Engineering fixed quickly"
+  - date: "2026-05-01"
+    note: "Sequential Planning→Engineering→Validation→Engineering flow worked well for this task"
+
+team_patterns:
+  engineering: "Strong at full-stack implementation from reference repos. Handles complex infra (Modal, Docker, noVNC) well."
+  validation: "Thorough security review — caught real vulnerabilities. Good at actionable fixes."
+
+open_questions:
+  - "Auth layer for persistent deployments (VNC + API) still not implemented — flagged as blocker for modal deploy"

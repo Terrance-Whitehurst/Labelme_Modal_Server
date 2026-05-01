@@ -1,0 +1,90 @@
+project: LabelMe Modal Server
+last_updated: "2026-05-01"
+
+architecture:
+  summary: >
+    Single-file Modal app (modal_labelme_app.py, ~820 lines).
+    Qt5 desktop app exposed via noVNC virtual desktop.
+    Nginx (8080) → websockify (6080) → x11vnc (5900) → Xvfb → LabelMe GUI.
+    Nginx (8080) → FastAPI (8000) for REST API.
+    All processes managed by supervisord. No DB.
+  key_files:
+    - path: modal_labelme_app.py
+      note: "Full app — image build, service configs, boot script, serve() entrypoint"
+    - path: README.md
+      note: "Architecture diagram, API reference, known limitations"
+
+threat_model:
+  trust_boundary: "Modal URL = full access. No authentication anywhere."
+  attack_surface:
+    - "noVNC at /vnc/ — unauthenticated full VNC session control"
+    - "FastAPI at /api/ — unauthenticated CRUD on all images and annotations"
+    - "websockify on 0.0.0.0:6080 — no nginx auth layer if reached directly"
+    - "Qt file dialog in VNC session — can browse container filesystem"
+  data_at_risk:
+    - "All uploaded images (/data/images/)"
+    - "All annotation JSON files (/data/images/*.json)"
+    - "Container filesystem internals (via Qt dialog or path traversal)"
+
+security_posture: "No authentication on any surface. Acceptable for ephemeral demo. NOT acceptable for persistent deploy."
+
+findings_summary:
+  high:
+    - id: "1.3"
+      finding: "VNC session open — anyone can control LabelMe GUI and Qt file dialog"
+    - id: "2.1"
+      finding: "Zero authentication on all REST API endpoints"
+  medium:
+    - id: "1.2"
+      finding: "websockify listens on 0.0.0.0:6080 (bypass nginx with direct access)"
+    - id: "2.2"
+      finding: "Path traversal in annotation write/delete via image_id parameter (single .. works)"
+    - id: "2.3"
+      finding: "Content-type and filename both client-supplied — no magic-byte validation"
+    - id: "2.4"
+      finding: "LabelMe JSON embeds base64 image data — bulk COCO export can OOM container"
+    - id: "6.1"
+      finding: "noVNC tarball downloaded without SHA256 checksum"
+  low:
+    - id: "3.1"
+      finding: "All processes run as root — amplifies path traversal impact"
+    - id: "6.2"
+      finding: "6 of 8 pip packages unpinned"
+    - id: "7.1"
+      finding: "Internal filesystem paths leaked in API responses"
+
+comparison_to_cvat:
+  cvat: "Django admin auth (admin/admin) — weak but requires login"
+  labelme: "No auth at all — URL is the credential"
+  verdict: "CVAT marginally safer for persistent deploy. Both acceptable as ephemeral demos."
+
+key_patterns_observed:
+  - "Modal only exposes port 8080 externally — internal ports (5900, 6080, 8000) not internet-reachable"
+  - "x11vnc correctly bound to 127.0.0.1 — direct VNC TCP not exposed"
+  - "websockify NOT bound to localhost — potential bypass if Modal networking changes"
+  - "FastAPI path params use [^/]+ regex — no slash traversal, but .. (single segment) still works"
+  - "All files written by serve() to /tmp — no heredoc quoting issues, no injection vector"
+  - "Annotation JSON may contain LabelMe imageData field (base64 image) — can be very large"
+
+remediations_recommended:
+  immediate_for_persistent_deploy:
+    - "API key on all FastAPI endpoints via Modal Secrets"
+    - "nginx auth_request or HTTP Basic on /vnc/ location"
+    - "image_id strict regex validation: ^[a-zA-Z0-9_-]{1,128}$"
+    - "websockify --listen-host 127.0.0.1"
+  before_sensitive_data:
+    - "Pillow image.verify() on uploads"
+    - "Strip imageData in COCO export, add JSON size guard"
+    - "Pin all pip versions"
+    - "SHA256 verify noVNC tarball"
+  low_priority:
+    - "Drop root privileges — useradd labelme, set USER"
+    - "Return logical IDs not filesystem paths in API responses"
+
+review_output:
+  path: ".pi/multi-team/sessions/mon0cuwi8r3s/security-review.md"
+  findings: 13
+  high: 2
+  medium: 5
+  low: 3
+  informational: 2
